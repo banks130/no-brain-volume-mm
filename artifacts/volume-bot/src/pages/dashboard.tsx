@@ -108,8 +108,14 @@ export default function Dashboard() {
   }, []);
 
   const onVolume = useCallback(
-    (volume: { wallVolume: number; phaseVolume: number; totalVolume: number; tradeCount: number; uptime: number }) => {
-      setLiveVolume(volume);
+    (volume: { wallVolume: number; phaseVolume: number; totalVolume: number; tradeCount?: number; uptime?: number }) => {
+      setLiveVolume((prev) => ({
+        wallVolume: volume.wallVolume ?? prev.wallVolume,
+        phaseVolume: volume.phaseVolume ?? prev.phaseVolume,
+        totalVolume: volume.totalVolume ?? prev.totalVolume,
+        tradeCount: volume.tradeCount ?? prev.tradeCount,
+        uptime: volume.uptime ?? prev.uptime,
+      }));
     },
     [],
   );
@@ -357,7 +363,7 @@ export default function Dashboard() {
             <StatCard
               icon={<Hash className="h-5 w-5" />}
               label="Trade Count"
-              value={liveVolume.tradeCount.toLocaleString()}
+              value={(liveVolume.tradeCount ?? 0).toLocaleString()}
               testId="text-trade-count"
               accent="primary"
             />
