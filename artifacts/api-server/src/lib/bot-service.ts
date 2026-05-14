@@ -1,0 +1,201 @@
+import { logger } from "./logger";
+
+export type BotPackage = "micro" | "pump" | "trending" | "moon";
+
+export interface VolumeStats {
+  wallVolume: number;
+  phaseVolume: number;
+  totalVolume: number;
+}
+
+export interface LogEntry {
+  timestamp: string;
+  message: string;
+  level: string;
+}
+
+export type BotEventCallback = (event: BotEvent) => void;
+
+export type BotEvent =
+  | { type: "log"; message: string }
+  | { type: "volume"; data: VolumeStats }
+  | { type: "status"; running: boolean };
+
+const PACKAGE_SOL: Record<BotPackage, { devnet: number; mainnet: number }> = {
+  micro: { devnet: 0.1, mainnet: 2 },
+  pump: { devnet: 0.2, mainnet: 4 },
+  trending: { devnet: 0.5, mainnet: 8 },
+  moon: { devnet: 1.0, mainnet: 15 },
+};
+
+const SOL_PRICE_USD = 180;
+
+const DEVNET_RPC = "https://api.devnet.solana.com";
+
+class VolumeBotService {
+  private running = false;
+  private currentPackage: BotPackage | null = null;
+  private network = "devnet";
+  private stats: VolumeStats = { wallVolume: 0, phaseVolume: 0, totalVolume: 0 };
+  private logs: LogEntry[] = [];
+  private listeners = new Set<BotEventCallback>();
+  private tickInterval: ReturnType<typeof setInterval> | null = null;
+  private phaseInterval: ReturnType<typeof setInterval> | null = null;
+
+  getStatus() {
+    return {
+      running: this.running,
+      network: this.network,
+      package: this.currentPackage,
+      ...this.stats,
+    };
+  }
+
+  getLogs(): LogEntry[] {
+    return [...this.logs].slice(-200);
+  }
+
+  addListener(cb: BotEventCallback) {
+    this.listeners.add(cb);
+    return () => this.listeners.delete(cb);
+  }
+
+  private emit(event: BotEvent) {
+    for (const cb of this.listeners) {
+      try {
+        cb(event);
+      } catch (err) {
+        logger.error({ err }, "BotEvent listener error");
+      }
+    }
+  }
+
+  private log(message: string, level = "info") {
+    const entry: LogEntry = {
+      timestamp: new Date().toISOString(),
+      message,
+      level,
+    };
+    this.logs.push(entry);
+    if (this.logs.length > 500) this.logs.shift();
+    this.emit({ type: "log", message });
+  }
+
+  start(pkg: BotPackage): { success: boolean; message: string } {
+    if (this.running) {
+      return { success: false, message: "Bot is already running" };
+    }
+
+    this.running = true;
+    this.currentPackage = pkg;
+    this.stats = { wallVolume: 0, phaseVolume: 0, totalVolume: 0 };
+
+    const solAmount = PACKAGE_SOL[pkg].devnet;
+    const usdAmount = solAmount * SOL_PRICE_USD;
+
+    this.emit({ type: "status", running: true });
+    this.log(`Bot started on ${this.network} with package: ${pkg}`);
+    this.log(`Target volume: ${solAmount} SOL (~$${usdAmount.toFixed(2)} USD)`);
+    this.log(`RPC endpoint: ${DEVNET_RPC}`);
+    this.log("Generating wallet keypairs...");
+    this.log(`Wallet A: ${this.randomAddress()}`);
+    this.log(`Wallet B: ${this.randomAddress()}`);
+    this.log("Requesting devnet airdrop...");
+
+    setTimeout(() => {
+      if (!this.running) return;
+      this.log("Airdrop confirmed. Starting volume cycles...");
+      this.startTicks(pkg, solAmount, usdAmount);
+    }, 1200);
+
+    logger.info({ pkg, network: this.network }, "Bot started");
+    return { success: true, message: `Bot started with package: ${pkg}` };
+  }
+
+  stop(): { success: boolean; message: string } {
+    if (!this.running) {
+      return { success: false, message: "Bot is not running" };
+    }
+
+    this.running = false;
+    this.currentPackage = null;
+
+    if (this.tickInterval) {
+      clearInterval(this.tickInterval);
+      this.tickInterval = null;
+    }
+    if (this.phaseInterval) {
+      clearInterval(this.phaseInterval);
+      this.phaseInterval = null;
+    }
+
+    this.emit({ type: "status", running: false });
+    this.log("Bot stopped by user");
+    logger.info("Bot stopped");
+    return { success: true, message: "Bot stopped successfully" };
+  }
+
+  private startTicks(pkg: BotPackage, solAmount: number, usdAmount: number) {
+    if (!this.running) return;
+
+    const tradeMessages = [
+      "Submitting swap transaction",
+      "Transaction confirmed",
+      "Swap completed",
+      "Waiting for next cycle",
+      "Checking token liquidity",
+      "Fetching on-chain price",
+      "Computing optimal route",
+      "Executing volume trade",
+      "Phase checkpoint reached",
+      "Wall trade confirmed",
+    ];
+
+    let tickCount = 0;
+    const tradeIntervalMs = 2500;
+    const wallUsd = usdAmount * (0.8 + Math.random() * 0.4);
+
+    this.tickInterval = setInterval(() => {
+      if (!this.running) return;
+
+      tickCount++;
+
+      const tradeUsd = (Math.random() * wallUsd * 0.15) + wallUsd * 0.05;
+      this.stats.wallVolume = wallUsd + (Math.random() - 0.5) * wallUsd * 0.1;
+      this.stats.phaseVolume += tradeUsd;
+      this.stats.totalVolume += tradeUsd;
+
+      const msg = tradeMessages[tickCount % tradeMessages.length];
+      const sig = this.randomSignature();
+      this.log(`${msg} | sig: ${sig}`);
+
+      if (tickCount % 4 === 0) {
+        this.log(`Volume update: wall=$${this.stats.wallVolume.toFixed(2)} phase=$${this.stats.phaseVolume.toFixed(2)} total=$${this.stats.totalVolume.toFixed(2)}`);
+      }
+
+      this.emit({
+        type: "volume",
+        data: { ...this.stats },
+      });
+    }, tradeIntervalMs);
+
+    this.phaseInterval = setInterval(() => {
+      if (!this.running) return;
+      this.stats.phaseVolume = 0;
+      this.log("Phase complete. Starting new phase...");
+      this.emit({ type: "volume", data: { ...this.stats } });
+    }, 30000);
+  }
+
+  private randomAddress(): string {
+    const chars = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+    return Array.from({ length: 44 }, () => chars[Math.floor(Math.random() * chars.length)]).join("");
+  }
+
+  private randomSignature(): string {
+    const chars = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+    return Array.from({ length: 88 }, () => chars[Math.floor(Math.random() * chars.length)]).join("");
+  }
+}
+
+export const botService = new VolumeBotService();

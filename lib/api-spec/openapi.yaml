@@ -3,13 +3,15 @@ info:
   # Do not change the title, if the title changes, the import paths will be broken
   title: Api
   version: 0.1.0
-  description: API specification
+  description: Volume Bot API
 servers:
   - url: /api
     description: Base API path
 tags:
   - name: health
     description: Health operations
+  - name: bot
+    description: Volume bot operations
 paths:
   /healthz:
     get:
@@ -24,6 +26,70 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+  /bot/status:
+    get:
+      operationId: getBotStatus
+      tags: [bot]
+      summary: Get bot status
+      description: Returns current bot running state, network, and volume stats
+      responses:
+        "200":
+          description: Bot status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BotStatus"
+  /bot/start:
+    post:
+      operationId: startBot
+      tags: [bot]
+      summary: Start the volume bot
+      description: Start the bot with the given package
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BotStartInput"
+      responses:
+        "200":
+          description: Start result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BotCommandResult"
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /bot/stop:
+    post:
+      operationId: stopBot
+      tags: [bot]
+      summary: Stop the volume bot
+      description: Stop the currently running bot
+      responses:
+        "200":
+          description: Stop result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BotCommandResult"
+  /bot/logs:
+    get:
+      operationId: getBotLogs
+      tags: [bot]
+      summary: Get recent bot logs
+      description: Returns the last N log entries
+      responses:
+        "200":
+          description: Log entries
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BotLogs"
 components:
   schemas:
     HealthStatus:
@@ -33,4 +99,74 @@ components:
           type: string
       required:
         - status
-
+    BotStatus:
+      type: object
+      properties:
+        running:
+          type: boolean
+        network:
+          type: string
+        package:
+          type: ["string", "null"]
+        wallVolume:
+          type: number
+        phaseVolume:
+          type: number
+        totalVolume:
+          type: number
+      required:
+        - running
+        - network
+        - package
+        - wallVolume
+        - phaseVolume
+        - totalVolume
+    BotStartInput:
+      type: object
+      properties:
+        package:
+          type: string
+          enum: [micro, pump, trending, moon]
+        tokenAddress:
+          type: ["string", "null"]
+      required:
+        - package
+    BotCommandResult:
+      type: object
+      properties:
+        success:
+          type: boolean
+        message:
+          type: string
+      required:
+        - success
+        - message
+    BotLogs:
+      type: object
+      properties:
+        logs:
+          type: array
+          items:
+            $ref: "#/components/schemas/LogEntry"
+      required:
+        - logs
+    LogEntry:
+      type: object
+      properties:
+        timestamp:
+          type: string
+        message:
+          type: string
+        level:
+          type: string
+      required:
+        - timestamp
+        - message
+        - level
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+      required:
+        - error

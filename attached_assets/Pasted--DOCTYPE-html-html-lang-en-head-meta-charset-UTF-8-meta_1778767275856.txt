@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Volume Bot Dashboard</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        .log-line { border-bottom: 1px solid #2d2d2d; padding: 4px 0; font-family: monospace; font-size: 13px; }
+        .log-container { height: 400px; overflow-y: auto; background: #1e1e1e; border-radius: 8px; padding: 8px; }
+        .volume-card { background: #1e1e1e; border-radius: 12px; padding: 16px; margin-bottom: 20px; }
+        button:disabled { opacity: 0.5; cursor: not-allowed; }
+    </style>
+</head>
+<body class="bg-gray-900 text-gray-100 p-6">
+    <div class="max-w-6xl mx-auto">
+        <h1 class="text-3xl font-bold mb-2">📊 Volume Bot Controller</h1>
+        <p class="mb-6 text-gray-400">Control your volume generation bot – works on <span id="network-badge" class="font-mono bg-gray-800 px-2 py-1 rounded">loading...</span></p>
+
+        <!-- Controls -->
+        <div class="bg-gray-800 rounded-xl p-4 mb-6 flex flex-wrap gap-4 items-end">
+            <div>
+                <label class="block text-sm text-gray-400 mb-1">Package</label>
+                <select id="package-select" class="bg-gray-700 border border-gray-600 rounded px-3 py-2">
+                    <option value="micro">micro (0.1 SOL devnet / 2 SOL mainnet)</option>
+                    <option value="pump">pump (0.2 SOL devnet / 4 SOL mainnet)</option>
+                    <option value="trending">trending (0.5 SOL devnet / 8 SOL mainnet)</option>
+                    <option value="moon">moon (1.0 SOL devnet / 15 SOL mainnet)</option>
+                </select>
+            </div>
+            <button id="start-btn" class="bg-green-600 hover:bg-green-700 px-5 py-2 rounded font-semibold">▶ Start Bot</button>
+            <button id="stop-btn" class="bg-red-600 hover:bg-red-700 px-5 py-2 rounded font-semibold">⏹ Stop Bot</button>
+            <div class="ml-auto text-sm" id="status-indicator">
+                <span class="inline-block w-3 h-3 rounded-full bg-red-500 mr-1"></span> Stopped
+            </div>
+        </div>
+
+        <!-- Live Volume Cards -->
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+            <div class="volume-card">
+                <div class="text-gray-400 text-sm">Last Wall Volume</div>
+                <div class="text-2xl font-bold" id="wall-volume">$0.00</div>
+            </div>
+            <div class="volume-card">
+                <div class="text-gray-400 text-sm">Phase Volume (current)</div>
+                <div class="text-2xl font-bold" id="phase-volume">$0.00</div>
+            </div>
+            <div class="volume-card">
+                <div class="text-gray-400 text-sm">Total Volume (all phases)</div>
+                <div class="text-2xl font-bold" id="total-volume">$0.00</div>
+            </div>
+        </div>
+
+        <!-- Logs -->
+        <div class="bg-gray-800 rounded-xl p-4">
+            <h2 class="text-xl mb-3">📜 Live Logs</h2>
+            <div id="logs" class="log-container">
+                <div class="log-line text-gray-500">Waiting for bot events...</div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Configuration
+        const WS_URL = 'ws://localhost:3001';
+        const API_BASE = 'http://localhost:3001/api';
+
+        // DOM elements
+        const startBtn = document.getElementById('start-btn');
+        const stopBtn = document.getElementById('stop-btn');
+        const packageSelect = document.getElementById('package-select');
+        const wallVolumeEl = document.getElementById('wall-volume');
+        const phaseVolumeEl = document.getElementById('phase-volume');
+        const totalVolumeEl = document.getElementById('total-volume');
+        const logsContainer = document.getElementById('logs');
+        const statusIndicator = document.getElementById('status-indicator');
+        const networkBadge = document.getElementById('network-badge');
+
+        let ws = null;
+        let isRunning = false;
+
+        // Helper: add log message
+        function addLog(message) {
+            const logDiv = document.createElement('div');
+            logDiv.className = 'log-line';
+            logDiv.textContent = `📄 ${new Date().toLocaleTimeString()} - ${message}`;
+            logsContainer.appendChild(logDiv);
+            logDiv.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+
+        // Update volume displays
+        function updateVolume(data) {
+            wallVolumeEl.textContent = `$${data.wallVolume?.toFixed(2) || '0.00'}`;
+            phaseVolumeEl.textContent = `$${data.phaseVolume?.toFixed(2) || '0.00'}`;
+            totalVolumeEl.textContent = `$${data.totalVolume?.toFixed(2) || '0.00'}`;
+        }
+
+        // Update running status UI
+        function setRunningStatus(running) {
+            isRunning = running;
+            startBtn.disabled = running;
+            stopBtn.disabled = !running;
+            const statusSpan = statusIndicator.querySelector('span');
+            if (running) {
+                statusSpan.className = 'inline-block w-3 h-3 rounded-full bg-green-500 mr-1';
+                statusIndicator.innerHTML = '<span class="inline-block w-3 h-3 rounded-full bg-green-500 mr-1"></span> Running';
+            } else {
+                statusSpan.className = 'inline-block w-3 h-3 rounded-full bg-red-500 mr-1';
+                statusIndicator.innerHTML = '<span class="inline-block w-3 h-3 rounded-full bg-red-500 mr-1"></span> Stopped';
+            }
+        }
+
+        // WebSocket connection
+        function connectWebSocket() {
+            ws = new WebSocket(WS_URL);
+            ws.onopen = () => addLog('🔌 WebSocket connected');
+            ws.onmessage = (event) => {
+                try {
+                    const data = JSON.parse(event.data);
+                    if (data.type === 'log') {
+                        addLog(data.message);
+                    } else if (data.type === 'volume') {
+                        updateVolume(data.data);
+                    } else if (data.type === 'status') {
+                        setRunningStatus(data.running);
+                    }
+                } catch(e) { console.error(e); }
+            };
+            ws.onerror = (err) => addLog(`❌ WebSocket error: ${err.message}`);
+            ws.onclose = () => {
+                addLog('🔌 WebSocket disconnected, reconnecting in 3s...');
+                setTimeout(connectWebSocket, 3000);
+            };
+        }
+
+        // API calls
+        async function startBot() {
+            const pkg = packageSelect.value;
+            addLog(`🚀 Sending start command for package: ${pkg}`);
+            try {
+                const res = await fetch(`${API_BASE}/start`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ package: pkg })
+                });
+                const json = await res.json();
+                if (json.success) addLog('✅ Start command accepted');
+                else addLog(`⚠️ Start failed: ${json.message}`);
+            } catch(err) {
+                addLog(`❌ Cannot reach backend: ${err.message}`);
+            }
+        }
+
+        async function stopBot() {
+            addLog('🛑 Sending stop command');
+            try {
+                const res = await fetch(`${API_BASE}/stop`, { method: 'POST' });
+                const json = await res.json();
+                if (json.success) addLog('✅ Stop command accepted');
+                else addLog(`⚠️ Stop failed: ${json.message}`);
+            } catch(err) {
+                addLog(`❌ Cannot reach backend: ${err.message}`);
+            }
+        }
+
+        async function fetchStatus() {
+            try {
+                const res = await fetch(`${API_BASE}/status`);
+                const data = await res.json();
+                setRunningStatus(data.running);
+                if (data.network) {
+                    networkBadge.textContent = data.network.toUpperCase();
+                    networkBadge.className = data.network === 'mainnet-beta' ? 'text-red-400 font-mono' : 'text-green-400 font-mono';
+                }
+            } catch(e) { /* ignore */ }
+        }
+
+        // Event listeners
+        startBtn.addEventListener('click', startBot);
+        stopBtn.addEventListener('click', stopBot);
+
+        // Initial load
+        connectWebSocket();
+        fetchStatus();
+        setRunningStatus(false);
+        addLog('🖥 Dashboard ready. Waiting for backend...');
+    </script>
+</body>
+</html>
