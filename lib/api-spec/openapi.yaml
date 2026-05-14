@@ -108,19 +108,28 @@ components:
           type: string
         package:
           type: ["string", "null"]
+        tokenAddress:
+          type: ["string", "null"]
         wallVolume:
           type: number
         phaseVolume:
           type: number
         totalVolume:
           type: number
+        tradeCount:
+          type: number
+        uptime:
+          type: number
       required:
         - running
         - network
         - package
+        - tokenAddress
         - wallVolume
         - phaseVolume
         - totalVolume
+        - tradeCount
+        - uptime
     BotStartInput:
       type: object
       properties:
