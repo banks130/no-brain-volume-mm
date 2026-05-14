@@ -14,9 +14,13 @@ export interface BotStatus {
   network: string;
   /** @nullable */
   package: string | null;
+  /** @nullable */
+  tokenAddress: string | null;
   wallVolume: number;
   phaseVolume: number;
   totalVolume: number;
+  tradeCount: number;
+  uptime: number;
 }
 
 export type BotStartInputPackage =

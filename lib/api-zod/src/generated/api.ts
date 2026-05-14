@@ -23,9 +23,12 @@ export const GetBotStatusResponse = zod.object({
   running: zod.boolean(),
   network: zod.string(),
   package: zod.string().nullable(),
+  tokenAddress: zod.string().nullable(),
   wallVolume: zod.number(),
   phaseVolume: zod.number(),
   totalVolume: zod.number(),
+  tradeCount: zod.number(),
+  uptime: zod.number(),
 });
 
 /**

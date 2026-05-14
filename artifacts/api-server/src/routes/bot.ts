@@ -22,7 +22,10 @@ router.post("/bot/start", (req, res): void => {
     return;
   }
 
-  const result = botService.start(parsed.data.package as "micro" | "pump" | "trending" | "moon");
+  const result = botService.start(
+    parsed.data.package as "micro" | "pump" | "trending" | "moon",
+    parsed.data.tokenAddress ?? null,
+  );
   res.json(StartBotResponse.parse(result));
 });
 

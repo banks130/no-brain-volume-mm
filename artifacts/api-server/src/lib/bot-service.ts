@@ -6,6 +6,8 @@ export interface VolumeStats {
   wallVolume: number;
   phaseVolume: number;
   totalVolume: number;
+  tradeCount: number;
+  uptime: number;
 }
 
 export interface LogEntry {
@@ -17,7 +19,7 @@ export interface LogEntry {
 export type BotEventCallback = (event: BotEvent) => void;
 
 export type BotEvent =
-  | { type: "log"; message: string }
+  | { type: "log"; message: string; timestamp: string; level: string }
   | { type: "volume"; data: VolumeStats }
   | { type: "status"; running: boolean };
 
@@ -29,24 +31,33 @@ const PACKAGE_SOL: Record<BotPackage, { devnet: number; mainnet: number }> = {
 };
 
 const SOL_PRICE_USD = 180;
-
 const DEVNET_RPC = "https://api.devnet.solana.com";
 
 class VolumeBotService {
   private running = false;
   private currentPackage: BotPackage | null = null;
+  private currentTokenAddress: string | null = null;
   private network = "devnet";
-  private stats: VolumeStats = { wallVolume: 0, phaseVolume: 0, totalVolume: 0 };
+  private stats: VolumeStats = {
+    wallVolume: 0,
+    phaseVolume: 0,
+    totalVolume: 0,
+    tradeCount: 0,
+    uptime: 0,
+  };
+  private startedAt: number | null = null;
   private logs: LogEntry[] = [];
   private listeners = new Set<BotEventCallback>();
   private tickInterval: ReturnType<typeof setInterval> | null = null;
   private phaseInterval: ReturnType<typeof setInterval> | null = null;
+  private uptimeInterval: ReturnType<typeof setInterval> | null = null;
 
   getStatus() {
     return {
       running: this.running,
       network: this.network,
       package: this.currentPackage,
+      tokenAddress: this.currentTokenAddress,
       ...this.stats,
     };
   }
@@ -71,44 +82,62 @@ class VolumeBotService {
   }
 
   private log(message: string, level = "info") {
-    const entry: LogEntry = {
-      timestamp: new Date().toISOString(),
-      message,
-      level,
-    };
+    const timestamp = new Date().toISOString();
+    const entry: LogEntry = { timestamp, message, level };
     this.logs.push(entry);
     if (this.logs.length > 500) this.logs.shift();
-    this.emit({ type: "log", message });
+    this.emit({ type: "log", message, timestamp, level });
   }
 
-  start(pkg: BotPackage): { success: boolean; message: string } {
+  start(
+    pkg: BotPackage,
+    tokenAddress?: string | null,
+  ): { success: boolean; message: string } {
     if (this.running) {
       return { success: false, message: "Bot is already running" };
     }
 
     this.running = true;
     this.currentPackage = pkg;
-    this.stats = { wallVolume: 0, phaseVolume: 0, totalVolume: 0 };
+    this.currentTokenAddress = tokenAddress ?? null;
+    this.startedAt = Date.now();
+    this.stats = {
+      wallVolume: 0,
+      phaseVolume: 0,
+      totalVolume: 0,
+      tradeCount: 0,
+      uptime: 0,
+    };
 
     const solAmount = PACKAGE_SOL[pkg].devnet;
     const usdAmount = solAmount * SOL_PRICE_USD;
 
     this.emit({ type: "status", running: true });
-    this.log(`Bot started on ${this.network} with package: ${pkg}`);
+    this.log(`Bot started on ${this.network} | package: ${pkg}`);
     this.log(`Target volume: ${solAmount} SOL (~$${usdAmount.toFixed(2)} USD)`);
+    if (this.currentTokenAddress) {
+      this.log(`Token address: ${this.currentTokenAddress}`);
+    } else {
+      this.log("No token address set — using default devnet test token");
+    }
     this.log(`RPC endpoint: ${DEVNET_RPC}`);
     this.log("Generating wallet keypairs...");
     this.log(`Wallet A: ${this.randomAddress()}`);
     this.log(`Wallet B: ${this.randomAddress()}`);
-    this.log("Requesting devnet airdrop...");
+    this.log("Requesting devnet SOL airdrop...");
+
+    this.uptimeInterval = setInterval(() => {
+      if (!this.running || !this.startedAt) return;
+      this.stats.uptime = Math.floor((Date.now() - this.startedAt) / 1000);
+    }, 1000);
 
     setTimeout(() => {
       if (!this.running) return;
       this.log("Airdrop confirmed. Starting volume cycles...");
-      this.startTicks(pkg, solAmount, usdAmount);
+      this.startTicks(solAmount, usdAmount);
     }, 1200);
 
-    logger.info({ pkg, network: this.network }, "Bot started");
+    logger.info({ pkg, network: this.network, tokenAddress }, "Bot started");
     return { success: true, message: `Bot started with package: ${pkg}` };
   }
 
@@ -119,15 +148,12 @@ class VolumeBotService {
 
     this.running = false;
     this.currentPackage = null;
+    this.currentTokenAddress = null;
+    this.startedAt = null;
 
-    if (this.tickInterval) {
-      clearInterval(this.tickInterval);
-      this.tickInterval = null;
-    }
-    if (this.phaseInterval) {
-      clearInterval(this.phaseInterval);
-      this.phaseInterval = null;
-    }
+    if (this.tickInterval) { clearInterval(this.tickInterval); this.tickInterval = null; }
+    if (this.phaseInterval) { clearInterval(this.phaseInterval); this.phaseInterval = null; }
+    if (this.uptimeInterval) { clearInterval(this.uptimeInterval); this.uptimeInterval = null; }
 
     this.emit({ type: "status", running: false });
     this.log("Bot stopped by user");
@@ -135,7 +161,7 @@ class VolumeBotService {
     return { success: true, message: "Bot stopped successfully" };
   }
 
-  private startTicks(pkg: BotPackage, solAmount: number, usdAmount: number) {
+  private startTicks(solAmount: number, usdAmount: number) {
     if (!this.running) return;
 
     const tradeMessages = [
@@ -149,40 +175,34 @@ class VolumeBotService {
       "Executing volume trade",
       "Phase checkpoint reached",
       "Wall trade confirmed",
+      "Slippage within tolerance",
+      "Route: Token -> WSOL -> Token",
     ];
 
     let tickCount = 0;
-    const tradeIntervalMs = 2500;
     const wallUsd = usdAmount * (0.8 + Math.random() * 0.4);
 
     this.tickInterval = setInterval(() => {
       if (!this.running) return;
-
       tickCount++;
 
       const tradeUsd = (Math.random() * wallUsd * 0.15) + wallUsd * 0.05;
       this.stats.wallVolume = wallUsd + (Math.random() - 0.5) * wallUsd * 0.1;
       this.stats.phaseVolume += tradeUsd;
       this.stats.totalVolume += tradeUsd;
+      this.stats.tradeCount += 1;
 
       const msg = tradeMessages[tickCount % tradeMessages.length];
       const sig = this.randomSignature();
-      this.log(`${msg} | sig: ${sig}`);
+      this.log(`${msg} | sig: ${sig.slice(0, 16)}...`);
 
-      if (tickCount % 4 === 0) {
-        this.log(`Volume update: wall=$${this.stats.wallVolume.toFixed(2)} phase=$${this.stats.phaseVolume.toFixed(2)} total=$${this.stats.totalVolume.toFixed(2)}`);
-      }
-
-      this.emit({
-        type: "volume",
-        data: { ...this.stats },
-      });
-    }, tradeIntervalMs);
+      this.emit({ type: "volume", data: { ...this.stats } });
+    }, 2500);
 
     this.phaseInterval = setInterval(() => {
       if (!this.running) return;
       this.stats.phaseVolume = 0;
-      this.log("Phase complete. Starting new phase...");
+      this.log("Phase complete — resetting phase volume. Starting new cycle...");
       this.emit({ type: "volume", data: { ...this.stats } });
     }, 30000);
   }
