@@ -12,13 +12,14 @@ tags:
     description: Health operations
   - name: bot
     description: Volume bot operations
+  - name: sessions
+    description: Session history
 paths:
   /healthz:
     get:
       operationId: healthCheck
       tags: [health]
       summary: Health check
-      description: Returns server health status
       responses:
         "200":
           description: Healthy
@@ -31,7 +32,6 @@ paths:
       operationId: getBotStatus
       tags: [bot]
       summary: Get bot status
-      description: Returns current bot running state, network, and volume stats
       responses:
         "200":
           description: Bot status
@@ -44,7 +44,6 @@ paths:
       operationId: startBot
       tags: [bot]
       summary: Start the volume bot
-      description: Start the bot with the given package
       requestBody:
         required: true
         content:
@@ -69,7 +68,6 @@ paths:
       operationId: stopBot
       tags: [bot]
       summary: Stop the volume bot
-      description: Stop the currently running bot
       responses:
         "200":
           description: Stop result
@@ -82,7 +80,6 @@ paths:
       operationId: getBotLogs
       tags: [bot]
       summary: Get recent bot logs
-      description: Returns the last N log entries
       responses:
         "200":
           description: Log entries
@@ -90,6 +87,42 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/BotLogs"
+  /sessions:
+    get:
+      operationId: listSessions
+      tags: [sessions]
+      summary: List all past bot sessions
+      responses:
+        "200":
+          description: Session list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionList"
+  /sessions/{id}:
+    get:
+      operationId: getSession
+      tags: [sessions]
+      summary: Get a single session by ID
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Session detail
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Session"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
 components:
   schemas:
     HealthStatus:
@@ -97,8 +130,7 @@ components:
       properties:
         status:
           type: string
-      required:
-        - status
+      required: [status]
     BotStatus:
       type: object
       properties:
@@ -138,8 +170,7 @@ components:
           enum: [micro, pump, trending, moon]
         tokenAddress:
           type: ["string", "null"]
-      required:
-        - package
+      required: [package]
     BotCommandResult:
       type: object
       properties:
@@ -147,9 +178,7 @@ components:
           type: boolean
         message:
           type: string
-      required:
-        - success
-        - message
+      required: [success, message]
     BotLogs:
       type: object
       properties:
@@ -157,8 +186,7 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/LogEntry"
-      required:
-        - logs
+      required: [logs]
     LogEntry:
       type: object
       properties:
@@ -168,14 +196,55 @@ components:
           type: string
         level:
           type: string
+      required: [timestamp, message, level]
+    Session:
+      type: object
+      properties:
+        id:
+          type: integer
+        package:
+          type: string
+        network:
+          type: string
+        tokenAddress:
+          type: ["string", "null"]
+        totalVolume:
+          type: number
+        tradeCount:
+          type: integer
+        startedAt:
+          type: string
+        stoppedAt:
+          type: ["string", "null"]
+        durationSeconds:
+          type: ["integer", "null"]
       required:
-        - timestamp
-        - message
-        - level
+        - id
+        - package
+        - network
+        - tokenAddress
+        - totalVolume
+        - tradeCount
+        - startedAt
+        - stoppedAt
+        - durationSeconds
+    SessionList:
+      type: object
+      properties:
+        sessions:
+          type: array
+          items:
+            $ref: "#/components/schemas/Session"
+        totalVolume:
+          type: number
+        totalTrades:
+          type: integer
+        totalSessions:
+          type: integer
+      required: [sessions, totalVolume, totalTrades, totalSessions]
     ErrorResponse:
       type: object
       properties:
         error:
           type: string
-      required:
-        - error
+      required: [error]

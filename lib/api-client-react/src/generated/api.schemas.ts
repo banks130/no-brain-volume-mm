@@ -54,6 +54,28 @@ export interface BotLogs {
   logs: LogEntry[];
 }
 
+export interface Session {
+  id: number;
+  package: string;
+  network: string;
+  /** @nullable */
+  tokenAddress: string | null;
+  totalVolume: number;
+  tradeCount: number;
+  startedAt: string;
+  /** @nullable */
+  stoppedAt: string | null;
+  /** @nullable */
+  durationSeconds: number | null;
+}
+
+export interface SessionList {
+  sessions: Session[];
+  totalVolume: number;
+  totalTrades: number;
+  totalSessions: number;
+}
+
 export interface ErrorResponse {
   error: string;
 }

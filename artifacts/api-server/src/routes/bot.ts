@@ -15,22 +15,22 @@ router.get("/bot/status", (_req, res): void => {
   res.json(GetBotStatusResponse.parse(status));
 });
 
-router.post("/bot/start", (req, res): void => {
+router.post("/bot/start", async (req, res): Promise<void> => {
   const parsed = StartBotBody.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.message });
     return;
   }
 
-  const result = botService.start(
+  const result = await botService.start(
     parsed.data.package as "micro" | "pump" | "trending" | "moon",
     parsed.data.tokenAddress ?? null,
   );
   res.json(StartBotResponse.parse(result));
 });
 
-router.post("/bot/stop", (_req, res): void => {
-  const result = botService.stop();
+router.post("/bot/stop", async (_req, res): Promise<void> => {
+  const result = await botService.stop();
   res.json(StopBotResponse.parse(result));
 });
 

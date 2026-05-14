@@ -1,4 +1,5 @@
 import { logger } from "./logger";
+import { db, botSessionsTable } from "@workspace/db";
 
 export type BotPackage = "micro" | "pump" | "trending" | "moon";
 
@@ -38,6 +39,7 @@ class VolumeBotService {
   private currentPackage: BotPackage | null = null;
   private currentTokenAddress: string | null = null;
   private network = "devnet";
+  private currentSessionId: number | null = null;
   private stats: VolumeStats = {
     wallVolume: 0,
     phaseVolume: 0,
@@ -89,10 +91,10 @@ class VolumeBotService {
     this.emit({ type: "log", message, timestamp, level });
   }
 
-  start(
+  async start(
     pkg: BotPackage,
     tokenAddress?: string | null,
-  ): { success: boolean; message: string } {
+  ): Promise<{ success: boolean; message: string }> {
     if (this.running) {
       return { success: false, message: "Bot is already running" };
     }
@@ -101,13 +103,23 @@ class VolumeBotService {
     this.currentPackage = pkg;
     this.currentTokenAddress = tokenAddress ?? null;
     this.startedAt = Date.now();
-    this.stats = {
-      wallVolume: 0,
-      phaseVolume: 0,
-      totalVolume: 0,
-      tradeCount: 0,
-      uptime: 0,
-    };
+    this.stats = { wallVolume: 0, phaseVolume: 0, totalVolume: 0, tradeCount: 0, uptime: 0 };
+
+    try {
+      const [session] = await db
+        .insert(botSessionsTable)
+        .values({
+          package: pkg,
+          network: this.network,
+          tokenAddress: this.currentTokenAddress,
+          totalVolume: 0,
+          tradeCount: 0,
+        })
+        .returning();
+      this.currentSessionId = session?.id ?? null;
+    } catch (err) {
+      logger.error({ err }, "Failed to create session record");
+    }
 
     const solAmount = PACKAGE_SOL[pkg].devnet;
     const usdAmount = solAmount * SOL_PRICE_USD;
@@ -141,10 +153,15 @@ class VolumeBotService {
     return { success: true, message: `Bot started with package: ${pkg}` };
   }
 
-  stop(): { success: boolean; message: string } {
+  async stop(): Promise<{ success: boolean; message: string }> {
     if (!this.running) {
       return { success: false, message: "Bot is not running" };
     }
+
+    const stoppedAt = new Date();
+    const duration = this.startedAt
+      ? Math.floor((Date.now() - this.startedAt) / 1000)
+      : null;
 
     this.running = false;
     this.currentPackage = null;
@@ -154,6 +171,25 @@ class VolumeBotService {
     if (this.tickInterval) { clearInterval(this.tickInterval); this.tickInterval = null; }
     if (this.phaseInterval) { clearInterval(this.phaseInterval); this.phaseInterval = null; }
     if (this.uptimeInterval) { clearInterval(this.uptimeInterval); this.uptimeInterval = null; }
+
+    if (this.currentSessionId !== null) {
+      const sessionId = this.currentSessionId;
+      this.currentSessionId = null;
+      try {
+        const { eq } = await import("drizzle-orm");
+        await db
+          .update(botSessionsTable)
+          .set({
+            totalVolume: this.stats.totalVolume,
+            tradeCount: this.stats.tradeCount,
+            stoppedAt,
+            durationSeconds: duration,
+          })
+          .where(eq(botSessionsTable.id, sessionId));
+      } catch (err) {
+        logger.error({ err }, "Failed to update session record on stop");
+      }
+    }
 
     this.emit({ type: "status", running: false });
     this.log("Bot stopped by user");
@@ -197,6 +233,16 @@ class VolumeBotService {
       this.log(`${msg} | sig: ${sig.slice(0, 16)}...`);
 
       this.emit({ type: "volume", data: { ...this.stats } });
+
+      if (this.currentSessionId !== null && this.stats.tradeCount % 10 === 0) {
+        const sessionId = this.currentSessionId;
+        import("drizzle-orm").then(({ eq }) => {
+          db.update(botSessionsTable)
+            .set({ totalVolume: this.stats.totalVolume, tradeCount: this.stats.tradeCount })
+            .where(eq(botSessionsTable.id, sessionId))
+            .catch((err) => logger.error({ err }, "Failed to sync session stats"));
+        }).catch(() => {});
+      }
     }, 2500);
 
     this.phaseInterval = setInterval(() => {

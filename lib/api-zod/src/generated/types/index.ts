@@ -14,3 +14,5 @@ export * from "./botStatus";
 export * from "./errorResponse";
 export * from "./healthStatus";
 export * from "./logEntry";
+export * from "./session";
+export * from "./sessionList";

@@ -8,7 +8,6 @@
 import * as zod from "zod";
 
 /**
- * Returns server health status
  * @summary Health check
  */
 export const HealthCheckResponse = zod.object({
@@ -16,7 +15,6 @@ export const HealthCheckResponse = zod.object({
 });
 
 /**
- * Returns current bot running state, network, and volume stats
  * @summary Get bot status
  */
 export const GetBotStatusResponse = zod.object({
@@ -32,7 +30,6 @@ export const GetBotStatusResponse = zod.object({
 });
 
 /**
- * Start the bot with the given package
  * @summary Start the volume bot
  */
 export const StartBotBody = zod.object({
@@ -46,7 +43,6 @@ export const StartBotResponse = zod.object({
 });
 
 /**
- * Stop the currently running bot
  * @summary Stop the volume bot
  */
 export const StopBotResponse = zod.object({
@@ -55,7 +51,6 @@ export const StopBotResponse = zod.object({
 });
 
 /**
- * Returns the last N log entries
  * @summary Get recent bot logs
  */
 export const GetBotLogsResponse = zod.object({
@@ -66,4 +61,45 @@ export const GetBotLogsResponse = zod.object({
       level: zod.string(),
     }),
   ),
+});
+
+/**
+ * @summary List all past bot sessions
+ */
+export const ListSessionsResponse = zod.object({
+  sessions: zod.array(
+    zod.object({
+      id: zod.number(),
+      package: zod.string(),
+      network: zod.string(),
+      tokenAddress: zod.string().nullable(),
+      totalVolume: zod.number(),
+      tradeCount: zod.number(),
+      startedAt: zod.string(),
+      stoppedAt: zod.string().nullable(),
+      durationSeconds: zod.number().nullable(),
+    }),
+  ),
+  totalVolume: zod.number(),
+  totalTrades: zod.number(),
+  totalSessions: zod.number(),
+});
+
+/**
+ * @summary Get a single session by ID
+ */
+export const GetSessionParams = zod.object({
+  id: zod.coerce.number(),
+});
+
+export const GetSessionResponse = zod.object({
+  id: zod.number(),
+  package: zod.string(),
+  network: zod.string(),
+  tokenAddress: zod.string().nullable(),
+  totalVolume: zod.number(),
+  tradeCount: zod.number(),
+  startedAt: zod.string(),
+  stoppedAt: zod.string().nullable(),
+  durationSeconds: zod.number().nullable(),
 });
